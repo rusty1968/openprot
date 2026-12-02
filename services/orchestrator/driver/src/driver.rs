@@ -183,9 +183,10 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
     /// Arm `id`'s flash guard with the rules for its verified image: the
     /// table's spans, or the spans the verifier read from the manifest.
     /// A component with no guard is a no-op, as the effect's contract says.
-    /// `Ok` means the guard reports the rules in force and read back; a
-    /// guard that cannot be proven armed fails the effect, and the SM never
-    /// releases a device behind it.
+    /// `Ok` means the guard reports the rules in force, as far as the filter
+    /// can be read back (see [`FlashGuard::arm`]); a guard that cannot be
+    /// proven armed fails the effect, and the SM never releases a device
+    /// behind it.
     pub fn arm_flash_guard(&mut self, id: ComponentId) -> Result<(), DriverError> {
         let Board {
             flash_guards,
@@ -268,14 +269,18 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
     /// and opcodes are report-only under both policies. Returns at the first
     /// event; drain by calling until `Ok(None)`.
     ///
-    /// A guard that cannot be read is a fault, not an empty log: the caller
-    /// decides whether a blind guard is tolerable.
+    /// A guard that cannot be read is a fault, not an empty log, but it does
+    /// not blind the guards after it: the poll carries on past it, and
+    /// returns [`DriverError::FlashGuardFault`] only if it found no event.
+    /// A persistent fault therefore keeps being reported on every poll, and
+    /// the caller decides whether a blind guard is tolerable.
     pub fn poll_flash_guards(&mut self) -> Result<Option<Event>, DriverError> {
         let Board {
             flash_guards,
             report_sink,
             ..
         } = &mut self.board;
+        let mut faulted = false;
         for (idx, binding) in flash_guards.iter_mut().enumerate() {
             let GuardBinding::Guarded {
                 guard, violations, ..
@@ -284,10 +289,15 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
                 continue;
             };
             let id: ComponentId = (idx as u8).into();
-            while let Some(violation) = guard
-                .take_violation()
-                .map_err(|_| DriverError::FlashGuardFault)?
-            {
+            loop {
+                let violation = match guard.take_violation() {
+                    Ok(Some(violation)) => violation,
+                    Ok(None) => break,
+                    Err(_) => {
+                        faulted = true;
+                        break;
+                    }
+                };
                 report_sink.report(Report::FlashViolation { id, violation });
                 if *violations == ViolationPolicy::Recover
                     && matches!(violation, Violation::BlockedWrite(_))
@@ -296,7 +306,11 @@ impl<B: BoardCapabilities, const N: usize> PlatformDriver<B, N> {
                 }
             }
         }
-        Ok(None)
+        if faulted {
+            Err(DriverError::FlashGuardFault)
+        } else {
+            Ok(None)
+        }
     }
 
     /// Polls every watched walk at `now_millis` and returns the first

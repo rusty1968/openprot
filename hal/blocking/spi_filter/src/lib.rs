@@ -204,6 +204,11 @@ pub trait RegionRules: SpiFilter {
 
     /// Outcome for addresses no region covers. Call it before adding
     /// regions: on a bitmap chip it rewrites the whole table.
+    ///
+    /// It also drops every region rule this `op` already had, on every chip.
+    /// A caller that re-arms with fewer regions relies on this to leave no
+    /// span from the previous layout in force; a chip with a region table
+    /// must clear that op's entries here.
     fn set_default(&mut self, op: Self::Op, action: Action) -> Result<(), Self::Error>;
 
     /// Sets the outcome for one range and kind of access. Regions carry

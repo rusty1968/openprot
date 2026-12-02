@@ -1485,6 +1485,41 @@ fn violations_under_log_policy_are_report_only() {
     assert_eq!(driver.board().report_sink.seen.len(), LOG.len());
 }
 
+// One unreadable guard must not stop the poll at that guard: a blocked write
+// queued on a later guard is still found. The fault is not lost either: with
+// nothing else to report, the poll returns it.
+#[test]
+fn an_unreadable_guard_does_not_blind_the_guards_after_it() {
+    let mut broken = MockGuard::new();
+    broken.fail = true;
+    let mut driver = PlatformDriver::<MockBoard, 2>::new(Board {
+        flash_guards: [
+            guarded(
+                broken,
+                RegionSource::Table(BMC_WRITABLE),
+                ViolationPolicy::Recover,
+            ),
+            guarded(
+                MockGuard::logging(LOG),
+                RegionSource::Table(BMC_WRITABLE),
+                ViolationPolicy::Recover,
+            ),
+        ],
+        ..mock_board()
+    });
+
+    assert_eq!(
+        driver.poll_flash_guards(),
+        Ok(Some(Event::FlashTampered(C1)))
+    );
+    assert!(driver
+        .board()
+        .report_sink
+        .seen
+        .iter()
+        .any(|r| matches!(r, Report::FlashViolation { id, .. } if *id == C1)));
+}
+
 // A guard that cannot be read is a fault, not an empty log.
 #[test]
 fn unreadable_guard_log_is_a_fault() {

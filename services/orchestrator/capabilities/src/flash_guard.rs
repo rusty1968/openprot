@@ -70,9 +70,12 @@ pub trait FlashGuard {
     ///
     /// Idempotent: arming twice with the same rules succeeds. Arming with
     /// rules that differ from what a locked table holds fails. `Ok` means the
-    /// rules are in force and verified by read-back, not merely requested; a
-    /// filter that cannot be proven armed must not get a device released
-    /// behind it, so the driver fails closed on `Err`.
+    /// rules are in force: the guard read back what the filter lets it read
+    /// (its mode, its allowed commands and its locks), not merely requested
+    /// them. Region rules are written but a filter may not let them be read
+    /// back, in which case they are trusted to have taken effect. A filter
+    /// that cannot be proven armed must not get a device released behind it,
+    /// so the driver fails closed on `Err`.
     fn arm(&mut self, rules: &GuardRules<'_>) -> Result<(), Self::Error>;
 
     /// Hands the flash to `owner`. Does not change the rules.

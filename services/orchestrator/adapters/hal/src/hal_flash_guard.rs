@@ -119,6 +119,10 @@ where
     /// Fingerprint of the rules in force, once armed. With
     /// `locks_freeze_regions` it is what a later arm is compared against.
     armed: Option<u64>,
+    /// Whether this guard has programmed the opcode allow list. A first arm
+    /// that fails after the list is locked must not try to rewrite it on the
+    /// retry, so this, and not `armed`, decides whether to skip it.
+    opcodes_programmed: bool,
 }
 
 impl<F> HalFlashGuard<F>
@@ -134,6 +138,7 @@ where
             filter,
             wiring,
             armed: None,
+            opcodes_programmed: false,
         }
     }
 
@@ -178,9 +183,14 @@ where
         Ok(())
     }
 
-    /// Read back what the HAL lets us read: every opcode in the allow list
-    /// passes, and every lock target is locked.
+    /// Read back what the HAL lets us read: the chip is in filtering mode,
+    /// every opcode in the allow list passes, and every lock target is
+    /// locked. The region rules and defaults are written but cannot be read
+    /// back, because the HAL has no getter for them.
     fn read_back(&self) -> Result<(), GuardError<F::Error>> {
+        if self.filter.mode()? != self.wiring.filtering {
+            return Err(GuardError::ReadBackMismatch);
+        }
         for &opcode in self.wiring.opcodes {
             if self.filter.rule(opcode)? != F::Rule::from(Action::Pass) {
                 return Err(GuardError::ReadBackMismatch);
@@ -193,6 +203,26 @@ where
         }
         Ok(())
     }
+}
+
+/// Whether `spans` are well formed, strictly ascending and non-overlapping.
+/// A region table has no defined meaning for overlapping entries. Board
+/// tables are checked when the config is built; spans read from a manifest
+/// reach `arm` unchecked, so the adapter checks them too.
+fn spans_are_ordered(spans: &[(u32, u32)]) -> bool {
+    let mut previous_last: Option<u32> = None;
+    for &(first, last) in spans {
+        if first > last {
+            return false;
+        }
+        if let Some(previous) = previous_last
+            && previous >= first
+        {
+            return false;
+        }
+        previous_last = Some(last);
+    }
+    true
 }
 
 /// FNV-1a over the rule spans, so a re-arm against frozen tables can be
@@ -209,11 +239,14 @@ fn fingerprint(rules: &GuardRules<'_>) -> u64 {
             hash = hash.wrapping_mul(PRIME);
         }
     };
+    // The list lengths, not a separator word: `u32::MAX` is a valid span end,
+    // so a separator could alias a span and let two rule sets hash alike.
+    feed(u32::try_from(rules.writable.len()).unwrap_or(u32::MAX));
     for &(first, last) in rules.writable {
         feed(first);
         feed(last);
     }
-    feed(u32::MAX); // separator: `writable` and `unreadable` must not alias
+    feed(u32::try_from(rules.unreadable.len()).unwrap_or(u32::MAX));
     for &(first, last) in rules.unreadable {
         feed(first);
         feed(last);
@@ -231,13 +264,18 @@ where
 {
     type Error = GuardError<F::Error>;
 
-    /// In order: take the bus if the device holds it, allow exactly the
-    /// board's opcodes (first arm only; the list is fixed and may be locked
-    /// afterwards), block writes outside `writable`, block reads inside
+    /// In order: reject malformed spans, take the bus if the device holds it,
+    /// allow exactly the board's opcodes (once; the list is fixed and may be
+    /// locked afterwards), block writes outside `writable`, block reads inside
     /// `unreadable`, switch the chip to filtering, apply the lock plan, then
     /// read back. With frozen region tables a re-arm compares fingerprints
     /// instead of rewriting.
     fn arm(&mut self, rules: &GuardRules<'_>) -> Result<(), Self::Error> {
+        // Before the hardware is touched: a malformed rule set must not leave
+        // a half-programmed filter.
+        if !spans_are_ordered(rules.writable) || !spans_are_ordered(rules.unreadable) {
+            return Err(GuardError::BadSpan);
+        }
         if self.filter.connection()? != self.wiring.rot {
             self.filter.connect(self.wiring.rot)?;
         }
@@ -251,11 +289,17 @@ where
                 Err(GuardError::RulesLocked)
             };
         }
-        if self.armed.is_none() {
+        if !self.opcodes_programmed {
             hal_spi_filter::allow_only(&mut self.filter, self.wiring.opcodes)?;
+            self.opcodes_programmed = true;
         }
         self.program_regions(FlashOp::Write, Action::Block, rules.writable)?;
-        self.program_regions(FlashOp::Read, Action::Pass, rules.unreadable)?;
+        // A chip with no rules for reads has nothing to clear when no span is
+        // unreadable. With spans, or on a chip that has read rules, the pass
+        // must run: a re-arm resets the spans of the previous image.
+        if !rules.unreadable.is_empty() || Self::op(FlashOp::Read).is_ok() {
+            self.program_regions(FlashOp::Read, Action::Pass, rules.unreadable)?;
+        }
         // Mode and locks are skipped when already in place: on a re-arm the
         // control register may itself be locked, and a locked bit stays set.
         if self.filter.mode()? != self.wiring.filtering {
@@ -395,6 +439,10 @@ mod tests {
         locked: [bool; 3],
         log: std::collections::VecDeque<Record>,
         fail_bus: bool,
+        /// Makes `rule` report every opcode as blocked, so a read-back fails.
+        rule_reads_block: bool,
+        /// Makes `set_mode` accept the call and change nothing.
+        ignore_set_mode: bool,
     }
 
     impl Fake {
@@ -408,6 +456,8 @@ mod tests {
                 locked: [false; 3],
                 log: Default::default(),
                 fail_bus: false,
+                rule_reads_block: false,
+                ignore_set_mode: false,
             }
         }
     }
@@ -424,7 +474,9 @@ mod tests {
                 return Err(FakeError::Locked);
             }
             self.calls.push(Call::SetMode(mode));
-            self.mode = mode;
+            if !self.ignore_set_mode {
+                self.mode = mode;
+            }
             Ok(())
         }
         fn mode(&self) -> Result<Mode, FakeError> {
@@ -454,6 +506,9 @@ mod tests {
             Ok(())
         }
         fn rule(&self, opcode: Opcode) -> Result<Action, FakeError> {
+            if self.rule_reads_block {
+                return Ok(Action::Block);
+            }
             Ok(self.opcodes[opcode.0 as usize])
         }
     }
@@ -610,6 +665,76 @@ mod tests {
                 Action::Pass
             )]
         );
+    }
+
+    #[test]
+    fn a_first_arm_that_fails_read_back_can_be_retried() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+
+        // The first arm applies the lock plan and then fails its read-back.
+        guard.filter.rule_reads_block = true;
+        assert_eq!(guard.arm(&rules()), Err(GuardError::ReadBackMismatch));
+        assert!(!guard.is_armed());
+
+        // A transient fault must not leave the guard un-armable until reset:
+        // the retry must not try to rewrite the opcode list it already locked.
+        guard.filter.rule_reads_block = false;
+        guard
+            .arm(&rules())
+            .expect("retry after a failed first arm failed");
+        assert!(guard.is_armed());
+    }
+
+    #[test]
+    fn a_filter_that_ignores_the_mode_write_is_not_armed() {
+        let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+        guard.filter.ignore_set_mode = true;
+
+        // The chip accepted the write and stayed in passthrough: `Ok` here
+        // would release a device behind a filter that is not filtering.
+        assert_eq!(guard.arm(&rules()), Err(GuardError::ReadBackMismatch));
+        assert!(!guard.is_armed());
+    }
+
+    #[test]
+    fn malformed_spans_are_refused_before_the_filter_is_touched() {
+        type Spans = &'static [(u32, u32)];
+        let cases: [(Spans, Spans); 4] = [
+            // Overlapping writable spans.
+            (&[(0, 99), (50, 150)], &[]),
+            // Out of order.
+            (&[(200, 299), (0, 99)], &[]),
+            // Adjacent spans share no byte, so the second starts too early.
+            (&[(0, 99), (99, 150)], &[]),
+            // The same checks apply to the unreadable list.
+            (&[], &[(0, 99), (50, 150)]),
+        ];
+        for (writable, unreadable) in cases {
+            let mut guard = HalFlashGuard::new(Fake::new(), wiring(COMMANDS_ONLY, false));
+            let rules = GuardRules {
+                writable,
+                unreadable,
+            };
+
+            assert_eq!(guard.arm(&rules), Err(GuardError::BadSpan));
+            assert!(guard.filter().calls.is_empty(), "the filter was touched");
+            assert!(!guard.is_armed());
+        }
+    }
+
+    #[test]
+    fn the_fingerprint_tells_the_two_span_lists_apart() {
+        // `u32::MAX` is a valid span end, so the old separator word could
+        // alias a span: both lists below fed the same words.
+        let one_way = GuardRules {
+            writable: &[(u32::MAX, u32::MAX)],
+            unreadable: &[],
+        };
+        let other_way = GuardRules {
+            writable: &[],
+            unreadable: &[(u32::MAX, u32::MAX)],
+        };
+        assert_ne!(fingerprint(&one_way), fingerprint(&other_way));
     }
 
     #[test]
