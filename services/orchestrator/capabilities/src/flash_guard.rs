@@ -16,7 +16,8 @@
 /// The rules a guard enforces for one device.
 ///
 /// Spans are `(first, last)` byte offsets in the device's flash, inclusive at
-/// both ends so a whole 4 GiB device is expressible. Borrowed rather than
+/// both ends so a whole 4 GiB device is expressible. Each list must be strictly
+/// ascending and non-overlapping; `arm` refuses one that is not. Borrowed rather than
 /// owned: the sources are a board table (`'static`) or the spans a verifier
 /// read from the signed manifest of the image it just authenticated, and a
 /// borrow lets the capability stay free of any region-count parameter.

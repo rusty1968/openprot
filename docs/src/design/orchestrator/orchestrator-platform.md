@@ -227,14 +227,23 @@ sequenceDiagram
    and the writable spans and switches the chip to filtering. The spans come
    from the table, or from the manifest the verifier just authenticated, so
    a new image with a new layout is armed correctly with no special case.
+   The adapter refuses spans that are not strictly ascending and
+   non-overlapping (`BadSpan`) before it touches the filter, so spans from a
+   manifest are checked the way a board table is when the config is built.
    This runs on every verify, not on every host reset: the rules can only
    legitimately change when the verified image changes.
 3. **Lock.** Per `FilterLockPolicy`. `CommandsOnly` locks the allow list and
    the control registers through `Lockable::lock`; `All` freezes the region
    tables too, once, and later arms must present the same rules or fail.
+   Afterwards the adapter reads back what the filter lets it read: the mode,
+   the allowed opcodes and the lock bits. Region rules are written but cannot
+   be read back, because the HAL has no getter for them.
 4. **Release.** `connect(Device)`, then `BootControl::release`. The filter
    has been enforcing since step 2, so there is no window between the mux
-   switch and the first fetch in which the device sees an unfiltered bus.
+   switch and the first fetch in which the device sees an unfiltered bus. The
+   [HAL page](../spi-filter.md#the-boot-sequence-through-the-traits) also
+   pulses `reset_filter_state` here for the AST1060; `HalFlashGuard` does not,
+   because that operation belongs to a backend that is not implemented yet.
 5. **Monitor.** The driver drains violations (`poll_flash_guards`) into the
    report sink and applies `ViolationPolicy`. A device that resets at
    runtime is caught by `BootWatch`, enters recovery through `BootFailed`,
@@ -243,13 +252,15 @@ sequenceDiagram
 
 A failed arm, like any failed effect, becomes `EffectFailed` and latches
 `Locked`: a filter that cannot be proven armed does not get a device released
-behind it. Arming a device that has no guard succeeds and does nothing, so
+behind it. An arm that fails part-way can be retried: the adapter remembers
+that it already programmed the opcode list, which may be locked by then, and
+does not rewrite it. Arming a device that has no guard succeeds and does nothing, so
 one reducer serves boards with and without filters.
 
 ### Prior art
 
-The one shipping implementation on the same hardware is ASPEED's PFR
-firmware for the AST1060. It arms the filter from the manifest on every host
+The one shipping implementation on the same hardware is ASPEED's Platform
+Firmware Resilience (PFR) firmware for the AST1060. It arms the filter from the manifest on every host
 reset, never sets the lock bits, and only logs violations. This design
 departs on all three: it locks the command table (the opcode list is a
 property of the flash part), re-arms on verification (the rules follow the

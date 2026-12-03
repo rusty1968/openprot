@@ -75,7 +75,8 @@ spimonitor/
 
 ## How ASPEED's PFR firmware drives this block
 
-The one shipping user of this hardware is ASPEED's PFR application
+The one shipping user of this hardware is ASPEED's Platform Firmware
+Resilience (PFR) application
 (`AspeedTech-BMC/aspeed-zephyr-project`, branch `aspeed-master`;
 `apps/aspeed-pfr/src/AspeedStateMachine/AspeedStateMachine.c`,
 `intel_pfr/intel_pfr_spi_filtering.c`, `spi_filter/spim_util.c`,

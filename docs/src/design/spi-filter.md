@@ -1,24 +1,22 @@
 # SPI flash filter
 
 A SPI flash filter is a policy enforcement point on a flash bus. It sits
-between a host (BMC, PCH, application processor) and the host's flash and
-decides which transactions get through. This page proposes the HAL contract
-for such filters, `hal/blocking/spi_filter/`, and maps it onto the four
-chips surveyed and onto the AST10x0 driver that already exists in this tree.
+between a host (a baseboard management controller (BMC), a platform controller
+hub (PCH) or an application processor) and the host's flash and decides which
+transactions get through. This page defines the HAL contract for such filters,
+`hal/blocking/spi_filter/`, maps it onto the four chips surveyed and onto the
+AST10x0 driver that already exists in this tree, and shows how the
+orchestrator uses it. Where a sketch on this page and the code in the tree
+disagree, the code wins.
 
-This is revision 6 of the design. Revision 5 was a type-checked Rust sketch
-derived from data sheets only; this revision folds in what the tree already
-has: the flash HAL at `hal/blocking/flash/`, the AST10x0 SPI monitor
-peripheral at `target/ast10x0/peripherals/spimonitor/`, and the HAL error
-conventions in `hal/blocking/src/`. Where the two disagree, the code in the
-tree wins and the change is called out in [Changes from revision 5](#changes-from-revision-5).
+## Status
 
-The shared values, traits and generic functions on this page are the crate
-`hal/blocking/spi_filter/` (`hal_spi_filter`), whose host test exercises the
-generic functions against a fake filter. The AST1060 backend below is a
-proposal and is not implemented. A new HAL contract is an API change, so the
-contract needs an approved `[RFC]` issue before a backend lands; see
-[Development Process](../development-process.md).
+| Part | State |
+|---|---|
+| Shared values, capability traits and generic functions (`hal/blocking/spi_filter/`, crate `hal_spi_filter`) | Implemented. Host-tested against a fake filter. |
+| Orchestrator side: `FlashGuard`, `HalFlashGuard`, `FlashGuardConfig`, and the driver and state machine wiring | Implemented. Host-tested against fakes. See [Flash guarding](./orchestrator/orchestrator-platform.md#flash-guarding). |
+| AST1060 backend (`target/ast10x0/backend/spi_filter/`) | Proposed, not implemented. The [AST1060 backend](#ast1060-backend) section is a sketch. |
+| OpenTitan, CEC173x and MCX A577 | Sketches only, used to shape the traits. |
 
 ## Sources
 
@@ -51,8 +49,8 @@ contract needs an approved `[RFC]` issue before a backend lands; see
 - Locks are fine-grained: control, interrupt, log base, log control, each
   privilege table, each command slot, plus software-reset and block-FIFO
   lock bits in the control register.
-- The external mux that decides who is wired to the flash lives in the SCU
-  (SCU0F0), not in the monitor. The board decides which selector means
+- The external mux that decides who is wired to the flash lives in the System
+  Control Unit (SCU, register SCU0F0), not in the monitor. The board decides which selector means
   "root of trust" and which means "host".
 - Mode is two independent knobs: passthrough (single or multi-bit) and
   monitor enable. Zephyr uses passthrough while the mux changes hands.
@@ -494,7 +492,7 @@ where
 This is the backend that will be written first, as
 `target/ast10x0/backend/spi_filter/`, wrapping the existing
 `ast10x0_peripherals::spimonitor` the way `target/ast10x0/backend/flash/`
-wraps the SMC. The peripheral keeps its register knowledge; the backend only
+wraps the Static Memory Controller (SMC). The peripheral keeps its register knowledge; the backend only
 maps types.
 
 ```rust
@@ -668,13 +666,15 @@ Inherent, not traits: adding a command with a caller-supplied
 `reset_filter_state` (pulsed before handing the bus to the host), and
 `set_push_pull`.
 
-Not modelled yet: `ViolationResponse`. Revision 5 claimed two block styles
-for AST1060 from ASPEED's driver; our driver has no such control, so the
-claim is withdrawn until the register is identified.
+Not modelled yet: `ViolationResponse`. ASPEED's driver exposes two block
+styles, but our driver has no such control, so the AST1060 has no
+`ViolationResponse` until the register is identified (see
+[Open questions](#open-questions)).
 
 ## The other chips
 
-Only the parts that changed from revision 5 are shown.
+Each chip is shown by the associated types, constants and capabilities that
+differ from the shared values.
 
 **OpenTitan**: `Rule = Action`, `PASS_CAPACITY = None`, `Mode = {Disabled,
 Flash, Passthrough}`, `CommandIntercept::Command = {Status, JedecId, Sfdp,
@@ -721,6 +721,11 @@ with `BootPhase` in `spimonitor/types.rs`). Through the traits it reads:
 5. **Monitor.** `drain_violations` from the interrupt or a poll; the
    orchestrator turns a violation into an `Event`.
 
+The orchestrator's sequence on the platform page has no `reset_filter_state`
+step. That pulse is an inherent AST1060 backend operation and the backend is
+not implemented yet, so `HalFlashGuard` does not call it. Whether it stays is
+the open question below about what the pulse clears.
+
 Steps 1, 4 and 5 use only `BusIsolation` and `ViolationReport`, which is
 exactly the trait set the `Locked` typestate keeps. That is the check that
 the lock boundary is drawn in the right place.
@@ -749,7 +754,7 @@ the lock boundary is drawn in the right place.
   `FlashGuard` capability it implements, and the lock and violation
   policies are described under
   [Flash guarding](./orchestrator/orchestrator-platform.md#flash-guarding)
-  on the orchestrator platform page. How ASPEED's PFR firmware drives the
+  on the orchestrator platform page. How ASPEED's Platform Firmware Resilience (PFR) firmware drives the
   same AST1060 block is recorded in
   `target/ast10x0/peripherals/spimonitor/README.md`.
 
@@ -774,34 +779,3 @@ the lock boundary is drawn in the right place.
 - CEC173x: the violation status bit layout, and whether rules can be locked.
 - MCX A577: everything at bit level; the SVD does not have the block yet.
 - Whether `Lockable` belongs in a shared HAL module from the start.
-
-## Changes from revision 5
-
-- The address type is `hal_flash_driver::FlashAddress`, not a new
-  `FlashAddr`.
-- Errors follow the blocking HAL's `Error`/`ErrorKind` convention; one error
-  type per backend serves every trait, including `Lockable`, which is now
-  defined here rather than imported from a module that did not exist.
-- `Span` validates on construction and hides its fields.
-- `RegionRules::MAX_REGIONS: usize` became `REGION_CAPACITY: Option<usize>`:
-  the AST1060 tables are bitmaps with no region count. The `16` in
-  `policy.rs` is a policy-struct size, not a hardware limit, and the `32`
-  claimed in revision 5 was wrong.
-- Region rules take `Action`, not `Self::Rule`: no surveyed chip has
-  pass-once or report-per-region.
-- AST1060 `Mode` gained the filtering state; `Violation` carries the opcode
-  or address, matching `ViolationLogEntry`; `Lock` lists every hardware
-  lock bit; `Region` requires 16 KiB alignment and rejects addresses at or
-  above 256 MiB; `ViolationResponse` is withdrawn pending a register.
-- `SpiFilter` and `BusIsolation` gained read-back methods.
-- `lock_down`'s error names the opcode step separately instead of filing it
-  under `RegionError::Filter`.
-- `cec173x::Op` uses `TryFrom<FlashOp>` like the other chips.
-- "Five questions" became six, and "all three chips" became the table above.
-- The shared values, traits and generic functions are compiled, tested and
-  clippy-clean as `hal_spi_filter`; the chip sections are sketches. The
-  compiler caught one thing revision 5 missed: a backend cannot implement
-  the HAL `Error` trait for the peripheral's error type (orphan rule), so
-  the AST1060 backend wraps `SpiMonitorError` in a newtype.
-- `LockDownResult<F>` names `lock_down`'s return type, as `RegionResult<F>`
-  does for the region helpers; clippy's `type_complexity` asked for it.
