@@ -82,6 +82,7 @@ rust_process(
         "//services/i3c/server-runtime:i3c_server_runtime",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
     ],
 )
 
@@ -137,6 +138,7 @@ rust_process(
         "//services/mctp/control:mctp_control",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
+        "@pigweed//pw_status/rust:pw_status",
         "@rust_crates//:mctp-lib",
     ],
 )

@@ -126,11 +126,12 @@ fn mctp_server_loop() -> Result<()> {
 }
 
 #[process_entry("mctp_server")]
-fn entry() {
-    if let Err(e) = mctp_server_loop() {
-        pw_log::error!("mctp_server exiting with error");
+fn entry() -> Result<()> {
+    let result = mctp_server_loop();
+    if let Err(e) = result {
+        pw_log::error!("mctp_server stopped: {}", e as u32);
+        // The image cannot carry MCTP without this server, so it stops.
         let _ = syscall::debug_shutdown(Err(e));
     }
-    #[expect(clippy::empty_loop)]
-    loop {}
+    result
 }

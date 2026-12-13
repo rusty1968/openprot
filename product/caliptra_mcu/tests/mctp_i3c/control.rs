@@ -21,7 +21,8 @@ use openprot_mctp_control::{
     ControlConfig, ControlResponder, MsgTypeVersions, MAX_RESPONSE_LEN, MCTP_CONTROL_MALFORMED,
     MCTP_CONTROL_RESPONSE_TOO_SHORT, MCTP_MSG_TYPE_CONTROL,
 };
-use userspace::process_entry;
+use pw_status::Error;
+use userspace::{process_entry, syscall};
 
 /// Message types this image carries, control itself excluded.
 ///
@@ -36,8 +37,15 @@ const NO_TIMEOUT: u32 = 0;
 /// dynamic endpoint would report one that no bus owner assigned.
 const CONFIGURED_EID: u8 = OWN_EID;
 
+/// Stops the image with `error`, because this service cannot go on. Returns
+/// the exit code of the process for the case that the image keeps running.
+fn stop(error: Error) -> u32 {
+    let _ = syscall::debug_shutdown(Err(error));
+    error as u32
+}
+
 #[process_entry("mctp_control")]
-fn entry() {
+fn entry() -> u32 {
     let stack = Stack::new(IpcMctpClient::new(handle::MCTP));
     let server_eid = stack.get_eid();
     if server_eid != CONFIGURED_EID {
@@ -56,7 +64,7 @@ fn entry() {
                 "control static EID refused: code=0x{:08x}",
                 u32::from(e) as u32
             );
-            loop {}
+            return stop(Error::FailedPrecondition);
         }
     };
 
@@ -64,7 +72,7 @@ fn entry() {
         Ok(listener) => listener,
         Err(e) => {
             pw_log::error!("control listener failed: code={}", e.code as u32);
-            loop {}
+            return stop(Error::Unavailable);
         }
     };
 
@@ -85,7 +93,7 @@ fn entry() {
                 // The listener blocks, so an error is a failure of the IPC call
                 // itself and retrying at once would spin.
                 pw_log::error!("control recv failed: code={}", e.code as u32);
-                loop {}
+                return stop(Error::Internal);
             }
         };
 
