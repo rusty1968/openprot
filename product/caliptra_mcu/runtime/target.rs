@@ -16,6 +16,11 @@
 //!   [`FATAL_AGGREGATED_ERRORS`]. The handler reports a fatal firmware error
 //!   to the SoC and stops the MCU.
 //!
+//! A process stops the image with the `debug_shutdown` syscall. The image
+//! then reports the fatal firmware error
+//! [`veer_fatal_stop::SHUTDOWN_REQUESTED`] to the SoC and stops: see
+//! [`Target::shutdown`].
+//!
 //! The image does not enable the interrupt for ECC errors in the MCU
 //! mailboxes, which it does not use, or for the timeouts of the watchdog.
 //!
@@ -231,6 +236,12 @@ impl TargetInterface for Target {
                 .unwrap_or(kernel::Instant::MAX);
             let _ = kernel::sleep_until(Arch, deadline);
         }
+    }
+
+    /// Runs when a process calls `debug_shutdown`. The image reports a fatal
+    /// firmware error to the SoC and stops.
+    fn shutdown(code: u32) -> ! {
+        veer_fatal_stop::stop_after_shutdown(code)
     }
 }
 

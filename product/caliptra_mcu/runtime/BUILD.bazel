@@ -63,6 +63,7 @@ rust_binary(
         ":linker_script",
         "//product/caliptra_mcu:config",
         "//product/caliptra_mcu:entry",
+        "//product/caliptra_mcu:fatal_stop",
         "//product/caliptra_mcu/peripherals:handoff",
         "//product/caliptra_mcu/peripherals:mci",
         "//product/caliptra_mcu/peripherals:wdt",

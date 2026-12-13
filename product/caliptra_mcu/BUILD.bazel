@@ -148,6 +148,24 @@ rust_library(
     ],
 )
 
+# What a target's `shutdown` calls to report a fatal firmware error and stop.
+rust_library(
+    name = "fatal_stop",
+    srcs = ["fatal_stop.rs"],
+    crate_name = "veer_fatal_stop",
+    edition = "2024",
+    tags = ["kernel"],
+    target_compatible_with = TARGET_COMPATIBLE_WITH,
+    visibility = [":__subpackages__"],
+    deps = [
+        ":config",
+        "//product/caliptra_mcu/peripherals:mci",
+        "//product/caliptra_mcu/peripherals:wdt",
+        "@pigweed//pw_kernel/arch/riscv:arch_riscv",
+        "@pigweed//pw_kernel/kernel",
+    ],
+)
+
 rust_library(
     name = "console",
     srcs = ["console.rs"],
