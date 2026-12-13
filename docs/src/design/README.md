@@ -21,6 +21,11 @@ of the project.
     ownership and safety invariants at that boundary, prohibited patterns, and
     how they are enforced. Targets add their own rules in
     `target/<name>/MMIO.md`, or `product/caliptra_mcu/MMIO.md` for Caliptra MCU.
+-   [**Supervisor Playbook**](./supervisor-playbook.md): How to add a
+    `pw_kernel` userspace supervisor to a system image: what changes from
+    Pigweed's reference to meet the coding rules, what supervised processes
+    must do, the limits the Caliptra MCU runtime image sets on reset and
+    watchdog handling, and the policy questions to answer.
 -   [**OCP Recovery: the eRoT as Device**](./ocp-recovery-device.md):
     The eRoT as the Device of the OCP Recovery interface, which a
     Recovery Agent on the platform drives. Covers the streaming sequence,

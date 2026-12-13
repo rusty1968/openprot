@@ -37,6 +37,7 @@
   * [pw_kernel IPC](./design/pw-kernel-ipc.md)
   * [Thread Priorities](./design/thread-priorities.md)
   * [MMIO Policy](./design/mmio.md)
+  * [Supervisor Playbook](./design/supervisor-playbook.md)
   * [OCP Recovery: the eRoT as Device](./design/ocp-recovery-device.md)
   * [OCP Recovery: the eRoT as Recovery Agent](./design/ocp-recovery-agent.md)
   * [Orchestrator](./design/orchestrator/orchestrator-overview.md)
