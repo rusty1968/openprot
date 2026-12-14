@@ -14,6 +14,7 @@ fn entry() -> u32 {
     pw_log::info!("panicker: panicking");
     #[expect(clippy::panic)]
     {
+        // `PANIC_LINE` in `host_test.rs` is the line of this panic.
         panic!("the panic-stop test panics");
     }
 }

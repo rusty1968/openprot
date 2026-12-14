@@ -1,11 +1,19 @@
 --- a/pw_kernel/tooling/system_generator/templates/multi_process_app.rs.jinja
 +++ b/pw_kernel/tooling/system_generator/templates/multi_process_app.rs.jinja
-@@ -42,5 +42,8 @@
+@@ -41,6 +41,15 @@
+ }
  
  #[panic_handler]
- fn panic(_info: &core::panic::PanicInfo) -> ! {
+-fn panic(_info: &core::panic::PanicInfo) -> ! {
++fn panic(info: &core::panic::PanicInfo) -> ! {
++    use syscall_user::SysCallInterface as _;
++
 +    // A process that panics cannot go on, so it asks the kernel to shut
-+    // down. The loop runs only if the target's `shutdown` returns.
-+    let _ = userspace::syscall::debug_shutdown(Err(pw_status::Error::Internal));
++    // down. The code is OpenPRoT's `process_panic` in `util/error`: the
++    // module `PN` in the upper half and the line of the panic in the lower,
++    // 0 for a panic without a location and 0xffff for a line above that.
++    // The loop runs only if the target's `shutdown` returns.
++    let line = info.location().map_or(0, |location| location.line());
++    let _ = syscall_user::SysCall::debug_shutdown(0x504e_0000 | line.min(0xffff));
      loop {}
  }

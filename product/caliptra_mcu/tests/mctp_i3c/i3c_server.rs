@@ -17,7 +17,8 @@ use caliptra_i3c_target::CaliptraI3cTarget;
 use i3c_server::Server;
 use i3c_server_codegen::{handle, signals};
 use pw_status::Result;
-use userspace::{process_entry, syscall};
+use userspace::process_entry;
+use util_error::ErrorCode;
 
 #[process_entry("i3c_server")]
 fn entry() -> Result<()> {
@@ -29,7 +30,7 @@ fn entry() -> Result<()> {
     if let Err(e) = result {
         pw_log::error!("i3c server stopped: {}", e as u32);
         // The image cannot carry MCTP without this server, so it stops.
-        let _ = syscall::debug_shutdown(Err(e));
+        util_shutdown::shutdown(ErrorCode::kernel_error(e));
     }
     result
 }

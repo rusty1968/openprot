@@ -46,7 +46,6 @@ rust_process(
     deps = [
         "//services/supervisor/fail-stop:supervisor_fail_stop",
         "@pigweed//pw_kernel/userspace",
-        "@pigweed//pw_status/rust:pw_status",
     ],
 )
 

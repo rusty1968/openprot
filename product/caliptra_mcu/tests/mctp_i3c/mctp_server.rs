@@ -29,8 +29,9 @@ use openprot_mctp_server::Server;
 use openprot_mctp_transport_i3c::{I3cSender, MctpI3cReceiver, MAX_BUSY_RETRIES};
 use pw_status::Result;
 use userspace::process_entry;
-use userspace::syscall::{self, Signals};
+use userspace::syscall::Signals;
 use userspace::time::{self, Clock, Duration, Instant, SystemClock};
+use util_error::ErrorCode;
 use util_pec_zbc::ZbcPec;
 
 /// The controller's 7-bit I3C address. DSP0233 carries no destination, so it is
@@ -131,7 +132,7 @@ fn entry() -> Result<()> {
     if let Err(e) = result {
         pw_log::error!("mctp_server stopped: {}", e as u32);
         // The image cannot carry MCTP without this server, so it stops.
-        let _ = syscall::debug_shutdown(Err(e));
+        util_shutdown::shutdown(ErrorCode::kernel_error(e));
     }
     result
 }

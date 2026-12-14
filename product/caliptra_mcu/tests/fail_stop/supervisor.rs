@@ -7,7 +7,6 @@
 #![no_main]
 #![no_std]
 
-use pw_status::Result;
 use supervisor_codegen::handle;
 use supervisor_fail_stop::Child;
 use userspace::process_entry;
@@ -18,7 +17,7 @@ const CHILDREN: [Child; 1] = [Child {
 }];
 
 #[process_entry("supervisor")]
-fn entry() -> Result<()> {
+fn entry() -> u32 {
     pw_log::info!("supervisor: started");
     supervisor_fail_stop::run(handle::WG, &CHILDREN)
 }

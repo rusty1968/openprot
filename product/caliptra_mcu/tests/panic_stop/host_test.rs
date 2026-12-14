@@ -14,10 +14,14 @@ use test_boot_files::BootFiles;
 /// `SHUTDOWN_REQUESTED` in `product/caliptra_mcu/fatal_stop.rs`.
 const SHUTDOWN_REQUESTED: u32 = 0xf000_0002;
 
-/// The `pw_status` code of `Error::Internal`, which the panic handler
-/// generated for a `multi_process_app` passes to `debug_shutdown`. The
-/// handler is in `third_party/pigweed/multi_process_app_panic.patch`.
-const INTERNAL: u32 = 13;
+/// The line of the `panic!` in `panicker.rs`.
+const PANIC_LINE: u32 = 18;
+
+/// The code that the panic handler generated for a `multi_process_app`
+/// passes to `debug_shutdown`: the module `PN` of `util/error` with the line
+/// of the panic. The handler is in
+/// `third_party/pigweed/multi_process_app_panic.patch`.
+const PANICKED: u32 = 0x504e_0000 | PANIC_LINE;
 
 /// Logged by the process before it panics.
 const PANICKING: &str = "panicker: panicking";
@@ -26,6 +30,19 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long the test lets the stopped image run.
 const STOPPED_TIME: Duration = Duration::from_secs(2);
+
+/// The words of the details that hold `name`, as `stop_after_shutdown` in
+/// `product/caliptra_mcu/fatal_stop.rs` packs the name of the thread that
+/// asked for the shutdown: 16 bytes, the first in the low byte of word 1.
+fn name_words(name: &str) -> [u32; 4] {
+    let mut bytes = [0u8; 16];
+    for (byte, source) in bytes.iter_mut().zip(name.bytes()) {
+        *byte = source;
+    }
+    std::array::from_fn(|word| {
+        u32::from_le_bytes(bytes[word * 4..word * 4 + 4].try_into().unwrap())
+    })
+}
 
 /// Runs the model until `done` returns true or [`TIMEOUT`] passes, and
 /// returns what the MCU logged.
@@ -58,9 +75,10 @@ fn stops_the_image_when_a_process_panics() {
         let info = mci.fw_extended_error_info();
         (0..8).map(|word| info.at(word).read()).collect()
     });
+    let [name0, name1, name2, name3] = name_words("panicker_thread");
     assert_eq!(
         info,
-        [INTERNAL, 0, 0, 0, 0, 0, 0, 0],
+        [PANICKED, name0, name1, name2, name3, 0, 0, 0],
         "the image reported other details"
     );
     let start = Instant::now();

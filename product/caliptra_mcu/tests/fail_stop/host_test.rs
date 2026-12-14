@@ -14,10 +14,10 @@ use test_boot_files::BootFiles;
 /// `SHUTDOWN_REQUESTED` in `product/caliptra_mcu/fatal_stop.rs`.
 const SHUTDOWN_REQUESTED: u32 = 0xf000_0002;
 
-/// The `pw_status` code of `CHILD_FAULTED` in
-/// `services/supervisor/fail-stop`, which the supervisor passes to
-/// `debug_shutdown`.
-const CHILD_FAULTED: u32 = 2;
+/// The code that the supervisor asks for the shutdown with, for the child at
+/// index 0, which faulted: `supervisor_child_ended(SUPERVISOR_CHILD_FAULTED,
+/// 0)` in `util/error`, which is the module `SV`, the reason 2 and the index.
+const CHILD_FAULTED: u32 = 0x5356_0200;
 
 /// Logged by the process before it faults.
 const FAULTING: &str = "faulter: executing an illegal instruction";
@@ -32,6 +32,19 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// How long the test lets the stopped image run.
 const STOPPED_TIME: Duration = Duration::from_secs(2);
+
+/// The words of the details that hold `name`, as `stop_after_shutdown` in
+/// `product/caliptra_mcu/fatal_stop.rs` packs the name of the thread that
+/// asked for the shutdown: 16 bytes, the first in the low byte of word 1.
+fn name_words(name: &str) -> [u32; 4] {
+    let mut bytes = [0u8; 16];
+    for (byte, source) in bytes.iter_mut().zip(name.bytes()) {
+        *byte = source;
+    }
+    std::array::from_fn(|word| {
+        u32::from_le_bytes(bytes[word * 4..word * 4 + 4].try_into().unwrap())
+    })
+}
 
 /// Runs the model until `done` returns true or [`TIMEOUT`] passes, and
 /// returns what the MCU logged.
@@ -68,9 +81,10 @@ fn stops_the_image_when_a_process_faults() {
         let info = mci.fw_extended_error_info();
         (0..8).map(|word| info.at(word).read()).collect()
     });
+    let [name0, name1, name2, name3] = name_words("supervisor_thread");
     assert_eq!(
         info,
-        [CHILD_FAULTED, 0, 0, 0, 0, 0, 0, 0],
+        [CHILD_FAULTED, name0, name1, name2, name3, 0, 0, 0],
         "the image reported other details"
     );
     let start = Instant::now();

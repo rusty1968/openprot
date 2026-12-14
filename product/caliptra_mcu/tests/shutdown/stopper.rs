@@ -9,12 +9,12 @@
 
 use pw_status::Error;
 use userspace::process_entry;
-use userspace::syscall;
+use util_error::ErrorCode;
 
 #[process_entry("stopper")]
 fn entry() -> u32 {
     pw_log::info!("stopper: asking for a shutdown");
-    let _ = syscall::debug_shutdown(Err(Error::DataLoss));
+    util_shutdown::shutdown(ErrorCode::kernel_error(Error::DataLoss));
     // The image has stopped, so this line is not reached.
     pw_log::error!("stopper: running after the shutdown");
     1

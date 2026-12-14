@@ -71,7 +71,6 @@ rust_process(
         "//services/supervisor/fail-stop:supervisor_fail_stop",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
-        "@pigweed//pw_status/rust:pw_status",
     ],
 )
 

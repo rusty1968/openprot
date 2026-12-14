@@ -14,6 +14,8 @@ rust_library(
     target_compatible_with = KERNEL_TARGET_COMPATIBLE_WITH,
     visibility = ["//visibility:public"],
     deps = [
+        "//util/error",
+        "//util/shutdown",
         "@pigweed//pw_kernel/userspace",
         "@pigweed//pw_log/rust:pw_log",
         "@pigweed//pw_status/rust:pw_status",
