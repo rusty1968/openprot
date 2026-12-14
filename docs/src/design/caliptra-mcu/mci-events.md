@@ -130,8 +130,17 @@ writes the code that the process passed to word 0 of
 stops the watchdog and spins. The function is `stop_after_shutdown` in
 `product/caliptra_mcu/fatal_stop.rs`.
 
-A process that panics does not end and does not call `debug_shutdown`
-itself. The panic handler that Pigweed generates for a `multi_process_app`
+A service of the runtime image calls `debug_shutdown` when it detects an
+error that it cannot handle. A service that faults cannot: the kernel ends
+the process and the other processes run on. The `supervisor` process of the
+image holds a `process` object for each service and waits for any of them to
+end. It then calls `debug_shutdown` with `Unknown` (2) if the service ended
+with a fault or was terminated, and with `Aborted` (10) if the service
+exited. It starts no service again. The log has the name of the service; the
+MCI does not. The loop is the crate `services/supervisor/fail-stop`.
+
+A process that panics does not end, so the supervisor does not see it, and
+it does not call `debug_shutdown` itself. The panic handler that Pigweed generates for a `multi_process_app`
 is shared by the processes of the app. With
 `third_party/pigweed/multi_process_app_panic.patch` it calls
 `debug_shutdown` with `Internal` (13) before it spins. The patch applies to
@@ -295,10 +304,11 @@ The only notification that the image enables is `CPTRA_MCU_RESET_REQUEST`.
 | `//product/caliptra_mcu/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
 | `//product/caliptra_mcu/tests/shutdown:shutdown_test` | An image with the `shutdown` function of the runtime image and one process, which calls `debug_shutdown`. The test program reads the fatal code and the details from the MCI, then checks that the process does not run on and that the watchdog is stopped. |
 | `//product/caliptra_mcu/tests/panic_stop:panic_stop_test` | An image with the `shutdown` function of the runtime image and one process, which panics. The test program reads the fatal code and the code of the panic handler from the MCI, then checks that the watchdog is stopped. |
+| `//product/caliptra_mcu/tests/fail_stop:fail_stop_test` | An image with the `shutdown` function of the runtime image, the loop of its supervisor and one process, which executes an illegal instruction. The test program reads the fatal code and the code of the supervisor from the MCI, then checks that the process does not run on and that the watchdog is stopped. |
 
 The test program of the runtime test runs outside the MCU and reaches the
 MCI registers through the hardware model of caliptra-mcu-sw, as those of the
-shutdown test and the panic-stop test do. The last four
+shutdown, panic-stop and fail-stop tests do. The last five
 tests have an `_emulator` and an `_fpga` target each:
 
 ```bash
@@ -317,8 +327,12 @@ The tests have these limits:
   [caliptra-mcu-sw issue 2378](https://github.com/chipsalliance/caliptra-mcu-sw/issues/2378).
 - The runtime test raises the `INTERNAL` error event. None of these tests
   raises an aggregated fatal error against the runtime image.
-- No test makes a service of the runtime image call `debug_shutdown` or
-  panic. The shutdown test and the panic-stop test run the same functions in
-  images of their own.
+- No test makes a service of the runtime image call `debug_shutdown`, panic,
+  fault or exit. The shutdown, panic-stop and fail-stop tests run the same
+  functions in images of their own.
+- The fail-stop test makes a process fault. No test makes a supervised
+  process exit.
+- The supervisor does not see a service that stops making progress and does
+  not end.
 - None of these tests resets the subsystem after the image has stopped to
   check what the image logs and acknowledges when it starts again.

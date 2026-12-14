@@ -9,6 +9,9 @@
 //                   clients on the channel handlers "mctp" and
 //                   "mctp_control". No process uses "mctp".
 //   mctp_control -- answers MCTP control requests.
+//   supervisor   -- waits for any of the three to end and then asks the
+//                   kernel to shut down, so that the image reports a fatal
+//                   firmware error and stops.
 //
 // The sources of the processes are in //product/caliptra_mcu/tests/mctp_i3c.
 //
@@ -27,7 +30,7 @@
   },
   kernel: {
     flash_start_address: @KERNEL_FLASH_START@,
-    flash_size_bytes: 0x10000,
+    flash_size_bytes: 0x11000,
     ram_start_address: @KERNEL_RAM_START@,
     ram_size_bytes: 0x8000,
     interrupt_table: {
@@ -42,8 +45,27 @@
   apps: [
     {
       name: "services",
-      flash_size_bytes: 0x30000,
+      flash_size_bytes: 0x2f000,
       processes: [
+        {
+          name: "supervisor",
+          ram_size_bytes: 0x1000,
+          objects: [
+            { name: "wg", type: "wait_group" },
+            // linked_process is the name in the #[process_entry] of the process.
+            { name: "i3c_server_process", type: "process", linked_process: "i3c_server" },
+            { name: "mctp_server_process", type: "process", linked_process: "mctp_server" },
+            { name: "mctp_control_process", type: "process", linked_process: "mctp_control" },
+            {
+              // Above every service, so that the supervisor runs as soon as
+              // a service ends. It calls no service and no service calls it.
+              type: "thread",
+              name: "supervisor_thread",
+              kernel_stack_size_bytes: 2048,
+              priority: "Level25",
+            },
+          ],
+        },
         {
           name: "i3c_server",
           ram_size_bytes: 0x4000,
