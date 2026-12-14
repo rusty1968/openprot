@@ -1,0 +1,37 @@
+// Licensed under the Apache-2.0 license
+// SPDX-License-Identifier: Apache-2.0
+
+// System config of the panic-stop test: one process, which panics.
+{
+  arch: {
+    type: "riscv",
+  },
+  kernel: {
+    flash_start_address: @KERNEL_FLASH_START@,
+    flash_size_bytes: 65536,
+    ram_start_address: @KERNEL_RAM_START@,
+    ram_size_bytes: 32768,
+    interrupt_table: {
+      table: {}
+    },
+  },
+  apps: [
+    {
+      name: "panic_stop_app",
+      flash_size_bytes: 32768,
+      processes: [
+        {
+          name: "panicker",
+          ram_size_bytes: 4096,
+          objects: [
+            {
+              type: "thread",
+              name: "panicker_thread",
+              kernel_stack_size_bytes: 1024,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}

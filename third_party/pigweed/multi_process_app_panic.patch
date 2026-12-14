@@ -1,0 +1,11 @@
+--- a/pw_kernel/tooling/system_generator/templates/multi_process_app.rs.jinja
++++ b/pw_kernel/tooling/system_generator/templates/multi_process_app.rs.jinja
+@@ -42,5 +42,8 @@
+ 
+ #[panic_handler]
+ fn panic(_info: &core::panic::PanicInfo) -> ! {
++    // A process that panics cannot go on, so it asks the kernel to shut
++    // down. The loop runs only if the target's `shutdown` returns.
++    let _ = userspace::syscall::debug_shutdown(Err(pw_status::Error::Internal));
+     loop {}
+ }
